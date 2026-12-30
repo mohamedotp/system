@@ -1302,20 +1302,18 @@ function PDFViewerContent() {
         }
 
         const textsPayload = textItems.map(item => {
-            // Get the actual page layer dimensions at save time
-            const pageEl = document.querySelector(`[data-testid="core__page-layer-${item.pageIndex}"]`);
-            const currentViewH = pageEl ? pageEl.getBoundingClientRect().height : item.viewHeight;
-            const currentViewW = pageEl ? pageEl.getBoundingClientRect().width : item.viewWidth;
+            const viewH = item.viewHeight || 1;
+            const viewW = item.viewWidth || 1;
 
             return {
                 id: item.id,
                 text: item.text,
                 pageIndex: item.pageIndex,
                 x: item.saveX,
-                y: currentViewH - item.saveY,  // Convert browser top-origin → PDF bottom-origin
+                y: viewH - item.saveY,  // Convert browser top-origin → PDF bottom-origin
                 width: item.width || 260,
-                viewWidth: currentViewW,
-                viewHeight: currentViewH,
+                viewWidth: viewW,
+                viewHeight: viewH,
                 fontSize: item.fontSize || 18,
                 color: item.color || '#000000',
                 bold: item.bold || false

@@ -71,7 +71,7 @@ export async function POST(req) {
         const finalDocType = frontendDocType ? parseInt(frontendDocType) : (docType || 1);
 
         await connection.execute(
-            `UPDATE DOC_DATA_NEW SET FILE_NAME = :basePath, SECTORE = 1, FILE_ATTACH = :attachmentPath, DOC_TYPE = :finalDocType WHERE DOC_NO = :docNo`,
+            `UPDATE DOC_DATA_NEW SET DOC_DATE = SYSDATE, FILE_NAME = :basePath, SECTORE = 1, FILE_ATTACH = :attachmentPath, DOC_TYPE = :finalDocType WHERE DOC_NO = :docNo`,
             {
                 basePath,
                 docNo,
@@ -89,18 +89,17 @@ export async function POST(req) {
                         DOC_NO, DOC_DATE, MAIN_DOC_NO, MAIN_DOC_DATE, MAIN_DOC, 
                         FILE_PATH, PLACE_C, MAIN_DATE, ATTACH_TYPE, FILE_DESC
                     ) VALUES (
-                        :docNo, :docDate, :mainDocNo, :mainDocDate, :mainDoc, 
-                        :filePath, :placeC, :mainDate, 1, :fileDesc
+                        :docNo, SYSDATE, :mainDocNo, :mainDocDate, :mainDoc, 
+                        :filePath, :placeC, NVL(:mainDate, SYSDATE), 1, :fileDesc
                     )`,
                     {
                         docNo,
-                        docDate,
                         mainDocNo,
                         mainDocDate,
                         mainDoc,
                         filePath: attach.path,
                         placeC: senderEmp,
-                        mainDate: mainDate || docDate, 
+                        mainDate: mainDate || null, 
                         fileDesc: attach.desc || path.basename(attach.path)
                     },
                     { autoCommit: false }
@@ -133,12 +132,11 @@ export async function POST(req) {
                 DOC_NO, DOC_DATE, PLACE_C, GEHA_C, SITUATION,SECTOR_C, ANSERED, REPLAY_PATH, SEND_DATE, 
                 MAIN_DOC, MAIN_DOC_NO, SEEN_FLAG
             ) VALUES (
-                :docNo, :docDate, :senderEmp, :recipient, :situationId,1, 0, :pdfPath, SYSDATE,
+                :docNo, SYSDATE, :senderEmp, :recipient, :situationId,1, 0, :pdfPath, SYSDATE,
                 :mainDoc, :mainDocNo, 0
             )
         `, {
                 docNo,
-                docDate,
                 senderEmp,
                 recipient: target.empNum,
                 pdfPath: basePath,

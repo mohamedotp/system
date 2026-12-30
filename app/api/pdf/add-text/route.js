@@ -183,17 +183,18 @@ export async function POST(request) {
                 console.log(`[Text Item] "${text}" -> Original(x:${x}, y:${y}), Scaled(x:${finalX.toFixed(2)}, y:${finalY.toFixed(2)}) on Page:${pageIndex}`);
             }
 
-            const textWidth = arabicFont.widthOfTextAtSize(text, fontSize);
+            const scaledFontSize = Math.max(4, Math.min(120, fontSize * scaleX));
+            const textWidth = arabicFont.widthOfTextAtSize(text, scaledFontSize);
             const rtlX = Math.max(0, finalX - textWidth);
             
             // Adjust vertical coordinate (y) to match text baseline:
-            // Since y is measured from bottom, baseline is y - fontSize * 0.8
-            const rtlY = Math.max(0, finalY - fontSize * 0.8);
+            // Since y is measured from bottom, baseline is y - scaledFontSize * 0.8
+            const rtlY = Math.max(0, finalY - scaledFontSize * 0.8);
 
             targetPage.drawText(text, {
                 x: rtlX,
                 y: rtlY,
-                size: fontSize,
+                size: scaledFontSize,
                 font: arabicFont,
                 color: textColor,
             });

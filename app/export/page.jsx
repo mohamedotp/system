@@ -4,6 +4,7 @@ import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import CorrespondencePagination from "@/components/CorrespondencePagination";
 import {
     Card,
     CardContent,
@@ -90,6 +91,9 @@ const SITUATION_OPTIONS2 = [
 export default function ExportPage() {
     const router = useRouter();
     const [data, setData] = useState([]);
+    const [currentPage, setCurrentPage] = useState(1);
+    const [totalCount, setTotalCount] = useState(0);
+    const pageSize = 10;
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState("");
     const [user, setUser] = useState(null);
@@ -665,6 +669,8 @@ export default function ExportPage() {
             const isPending = options.pending !== undefined ? options.pending : pending;
             const fromD = options.fromDate !== undefined ? options.fromDate : fromDate;
             const toD = options.toDate !== undefined ? options.toDate : toDate;
+            const pageToFetch = options.page !== undefined ? options.page : 1;
+            setCurrentPage(pageToFetch);
 
             if (isAllPending) {
                 params.append("allPending", "true");
@@ -681,12 +687,18 @@ export default function ExportPage() {
             if (searchVal) {
                 params.append("search", searchVal);
             }
+            params.append("page", String(pageToFetch));
+            params.append("limit", String(pageSize));
 
             const res = await fetch(`/api/export?${params.toString()}`);
             if (!res.ok) throw new Error("فشل في جلب البيانات من السيرفر");
             const json = await res.json();
-            if (json.success) setData(json.data);
-            else setError(json.error || "حدث خطأ أثناء جلب البيانات");
+            if (json.success) {
+                setData(json.data);
+                setTotalCount(json.count ?? json.data.length);
+            } else {
+                setError(json.error || "حدث خطأ أثناء جلب البيانات");
+            }
         } catch (err) {
             console.error("Fetch data error:", err);
             setError("فشل الاتصال بالسيرفر أو استجابة غير صالحة");
@@ -1101,7 +1113,7 @@ export default function ExportPage() {
                                 </div>
                                 <div>
                                     <CardTitle className="text-xl font-bold text-white">نتائج الصادر</CardTitle>
-                                    <p className="text-slate-400 text-sm mt-0.5">تم العثور على {data.length} مكاتبة صادرة</p>
+                                    <p className="text-slate-400 text-sm mt-0.5">تم العثور على {totalCount} مكاتبة صادرة</p>
                                 </div>
                             </div>
 
@@ -1498,6 +1510,13 @@ export default function ExportPage() {
                                 </tbody>
                             </table>
                         </div>
+                        <CorrespondencePagination
+                            currentPage={currentPage}
+                            totalCount={totalCount}
+                            pageSize={pageSize}
+                            onPageChange={(page) => fetchData({ page })}
+                            loading={loading}
+                        />
                     </CardContent>
                 </Card>
             </div>

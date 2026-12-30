@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import CorrespondencePagination from "@/components/CorrespondencePagination";
 import {
     Card,
     CardContent,
@@ -146,6 +147,9 @@ const SITUATION_OPTIONS2 = [
 export default function ImportPage() {
     const router = useRouter();
     const [data, setData] = useState([]);
+    const [currentPage, setCurrentPage] = useState(1);
+    const [totalCount, setTotalCount] = useState(0);
+    const pageSize = 10;
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState("");
     const [user, setUser] = useState(null);
@@ -654,6 +658,8 @@ export default function ImportPage() {
             const isPending = options.pending !== undefined ? options.pending : pending;
             const fromD = options.fromDate !== undefined ? options.fromDate : fromDate;
             const toD = options.toDate !== undefined ? options.toDate : toDate;
+            const pageToFetch = options.page !== undefined ? options.page : 1;
+            setCurrentPage(pageToFetch);
 
             //  لو عرض كل الجاري الرد عليها
             if (isAllPending) {
@@ -685,6 +691,9 @@ export default function ImportPage() {
                 }
             }
 
+            params.append("page", String(pageToFetch));
+            params.append("limit", String(pageSize));
+
             const res = await fetch(`/api/import?${params.toString()}`);
 
             if (!res.ok) {
@@ -697,6 +706,7 @@ export default function ImportPage() {
 
             if (json.success) {
                 setData(json.data);
+                setTotalCount(json.count ?? json.data.length);
             } else {
                 setError(json.error || "حدث خطأ أثناء جلب البيانات");
             }
@@ -1056,7 +1066,7 @@ export default function ImportPage() {
                                     </div>
                                     <div>
                                         <CardTitle className="text-xl font-bold text-white">نتائج المكاتبات</CardTitle>
-                                        <p className="text-slate-400 text-sm mt-0.5">تم العثور على {data.length} مكاتبة</p>
+                                        <p className="text-slate-400 text-sm mt-0.5">تم العثور على {totalCount} مكاتبة</p>
                                     </div>
                                 </div>
 
@@ -1528,6 +1538,13 @@ export default function ImportPage() {
                                     </tbody>
                                 </table>
                             </div>
+                            <CorrespondencePagination
+                                currentPage={currentPage}
+                                totalCount={totalCount}
+                                pageSize={pageSize}
+                                onPageChange={(page) => fetchData({ page })}
+                                loading={loading}
+                            />
                         </CardContent>
                     </Card >
                 </TooltipProvider>

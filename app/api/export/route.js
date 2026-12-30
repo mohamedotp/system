@@ -19,6 +19,8 @@ export async function GET(req) {
     const docCategory = searchParams.get("docCategory");
     const status = searchParams.get("status");
     const allPending = searchParams.get("allPending") === "true";
+    const page = Math.max(1, parseInt(searchParams.get("page") || "1", 10) || 1);
+    const limit = Math.max(1, Math.min(100, parseInt(searchParams.get("limit") || "10", 10) || 10));
 
     const empNum = session.empNum;
     let connection;
@@ -139,15 +141,42 @@ export async function GET(req) {
             query += ` AND (r.ANSERED = 0 OR r.ANSERED IS NULL OR r.ANSERED <> 1)`;
         }
 
-        query += ` GROUP BY r.DOC_NO ORDER BY MAX(r.DOC_DATE) DESC`;
+        query += ` GROUP BY r.DOC_NO`;
 
-        const result = await connection.execute(query, binds, { maxRows: 50000 });
+        const startRow = (page - 1) * limit + 1;
+        const endRow = page * limit;
+        const paginatedQuery = `
+            SELECT * FROM (
+                SELECT inner_q.*,
+                       COUNT(*) OVER() AS TOTAL_COUNT,
+                       ROW_NUMBER() OVER (ORDER BY DOC_DATE DESC) AS RN
+                FROM (
+                    ${query}
+                ) inner_q
+            )
+            WHERE RN BETWEEN :startRow AND :endRow
+            ORDER BY RN
+        `;
+
+        const result = await connection.execute(
+            paginatedQuery,
+            { ...binds, startRow, endRow },
+            { maxRows: limit }
+        );
 
         const columns = result.metaData.map(col => col.name);
+        let totalCount = 0;
 
         const rows = result.rows.map(row => {
             const obj = {};
             row.forEach((val, idx) => {
+                const colName = columns[idx];
+                if (colName === 'TOTAL_COUNT') {
+                    totalCount = Number(val || 0);
+                    return;
+                }
+                if (colName === 'RN') return;
+
                 let processedVal = val;
                 if (typeof val === 'string') {
                     // إزالة تاغات XML في حال وجودها وفك ترميز الرموز الخاصة
@@ -159,10 +188,18 @@ export async function GET(req) {
                                      .replace(/&apos;/g, "'")
                                      .replace(/ \| $/, '');
                 }
-                obj[columns[idx]] = processedVal;
+                obj[colName] = processedVal;
             });
             return obj;
         });
+
+        if (rows.length === 0 && page > 1) {
+            const countRes = await connection.execute(
+                `SELECT COUNT(*) FROM (${query})`,
+                binds
+            );
+            totalCount = Number(countRes.rows?.[0]?.[0] || 0);
+        }
 
         // --- جلب المرفقات من الجدول الجديد لجميع المكاتبات الناتجة ---
         if (rows.length > 0) {
@@ -212,7 +249,10 @@ export async function GET(req) {
 
         return NextResponse.json({
             success: true,
-            count: rows.length,
+            count: totalCount,
+            page,
+            limit,
+            totalPages: Math.ceil(totalCount / limit),
             data: rows
         });
 

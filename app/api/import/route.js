@@ -71,7 +71,6 @@ export async function GET(req) {
 
         let query = `
             SELECT r.*, 
-                   r.SEEN_FLAG,
                    d.SUBJECT,
                    TO_CHAR(r.DOC_DATE, 'YYYY-MM-DD HH24:MI') as DOC_DATE_STR,
                    a.ANSERED_DESC,

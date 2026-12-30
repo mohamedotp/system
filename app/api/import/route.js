@@ -69,7 +69,7 @@ export async function GET(req) {
                     AND NVL(n_rec.IS_MANUAL, 0) = 1) as NOTIFS_RECEIVED_STR`
             : `NULL as NOTIFS_RECEIVED_STR`;
 
-        let query = `
+        const selectClause = `
             SELECT r.*, 
                    d.SUBJECT,
                    TO_CHAR(r.DOC_DATE, 'YYYY-MM-DD HH24:MI') as DOC_DATE_STR,
@@ -132,8 +132,10 @@ export async function GET(req) {
             LEFT JOIN DOC_KIND dk ON d.DOC_TYPE = dk.DOC_KIND
             LEFT JOIN EMP_DOC ep ON r.PLACE_C = ep.EMP_NUM
             LEFT JOIN SITUATION_TYPE st ON r.SITUATION = st.SITUATION_C
-            LEFT JOIN EMP_DOC eg ON r.GEHA_C = eg.EMP_NUM
-            WHERE r.GEHA_C = :empNum`;
+            LEFT JOIN EMP_DOC eg ON r.GEHA_C = eg.EMP_NUM`;
+
+        let whereClause = ` WHERE r.GEHA_C = :empNum`;
+        let query = whereClause;
 
         const binds = {
             empNum
@@ -197,60 +199,81 @@ export async function GET(req) {
 
         const startRow = (page - 1) * limit + 1;
         const endRow = page * limit;
-        const paginatedQuery = `
-            SELECT * FROM (
-                SELECT inner_q.*,
+
+        // 1. استعلام خفيف لجلب مفاتيح الصفوف (ROWID) للصفحة الحالية + الإجمالي بدون CLOB أو XMLAGG
+        const keysQuery = `
+            SELECT RID, TOTAL_COUNT FROM (
+                SELECT ROWIDTOCHAR(r.ROWID) AS RID,
                        COUNT(*) OVER() AS TOTAL_COUNT,
-                       ROW_NUMBER() OVER (ORDER BY DOC_DATE DESC) AS RN
-                FROM (
-                    ${query}
-                ) inner_q
+                       ROW_NUMBER() OVER (ORDER BY r.DOC_DATE DESC) AS RN
+                FROM RECIP_GEHA_NEW r
+                LEFT JOIN DOC_DATA_NEW d ON r.DOC_NO = d.DOC_NO
+                LEFT JOIN EMP_DOC ep ON r.PLACE_C = ep.EMP_NUM
+                ${query}
             )
             WHERE RN BETWEEN :startRow AND :endRow
             ORDER BY RN
         `;
 
-        const result = await connection.execute(
-            paginatedQuery,
+        const keysResult = await connection.execute(
+            keysQuery,
             { ...binds, startRow, endRow },
             { maxRows: limit }
         );
 
-        const columns = result.metaData.map(col => col.name);
         let totalCount = 0;
-
-        const rows = result.rows.map(row => {
-            const obj = {};
-            row.forEach((val, idx) => {
-                const colName = columns[idx];
-                if (colName === 'TOTAL_COUNT') {
-                    totalCount = Number(val || 0);
-                    return;
-                }
-                if (colName === 'RN') return;
-
-                let processedVal = val;
-                if (typeof val === 'string') {
-                    // إزالة تاغات XML في حال وجودها وفك ترميز الرموز الخاصة
-                    processedVal = val.replace(/<E>/g, '').replace(/<\/E>/g, '')
-                                     .replace(/&amp;/g, '&')
-                                     .replace(/&lt;/g, '<')
-                                     .replace(/&gt;/g, '>')
-                                     .replace(/&quot;/g, '"')
-                                     .replace(/&apos;/g, "'")
-                                     .replace(/ \| $/, '');
-                }
-                obj[colName] = processedVal;
-            });
-            return obj;
+        const pageRowIds = (keysResult.rows || []).map(r => {
+            totalCount = Number(r[1] || 0);
+            return r[0];
         });
 
-        if (rows.length === 0 && page > 1) {
+        if (pageRowIds.length === 0 && page > 1) {
             const countRes = await connection.execute(
-                `SELECT COUNT(*) FROM (${query})`,
+                `SELECT COUNT(*)
+                 FROM RECIP_GEHA_NEW r
+                 LEFT JOIN DOC_DATA_NEW d ON r.DOC_NO = d.DOC_NO
+                 LEFT JOIN EMP_DOC ep ON r.PLACE_C = ep.EMP_NUM
+                 ${query}`,
                 binds
             );
             totalCount = Number(countRes.rows?.[0]?.[0] || 0);
+        }
+
+        let rows = [];
+        if (pageRowIds.length > 0) {
+            const ridPlaceholders = pageRowIds.map((_, idx) => `CHARTOROWID(:rid${idx})`).join(',');
+            const detailBinds = { empNum };
+            pageRowIds.forEach((rid, idx) => {
+                detailBinds[`rid${idx}`] = rid;
+            });
+
+            const detailQuery = `
+                ${selectClause}
+                WHERE r.ROWID IN (${ridPlaceholders})
+                ORDER BY r.DOC_DATE DESC
+            `;
+
+            const result = await connection.execute(detailQuery, detailBinds, { maxRows: limit });
+            const columns = result.metaData.map(col => col.name);
+
+            rows = result.rows.map(row => {
+                const obj = {};
+                row.forEach((val, idx) => {
+                    let processedVal = val;
+                    if (typeof val === 'string') {
+                        // إزالة تاغات XML في حال وجودها وفك ترميز الرموز الخاصة
+                        processedVal = val.replace(/<E>/g, '').replace(/<\/E>/g, '')
+                                         .replace(/&amp;/g, '&')
+                                         .replace(/&lt;/g, '<')
+                                         .replace(/&gt;/g, '>')
+                                         .replace(/&quot;/g, '"')
+                                         .replace(/&apos;/g, "'")
+                                         .replace(/ \| $/, '');
+                    }
+                    obj[columns[idx]] = processedVal;
+                });
+                return obj;
+            });
         }
 
         console.log(`📊 Import API: Page ${page}, returned ${rows.length} of ${totalCount} rows`);

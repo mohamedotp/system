@@ -66,44 +66,12 @@ export async function GET(req) {
                     AND NVL(n_rec.IS_MANUAL, 0) = 1) as NOTIFS_RECEIVED_STR`
             : `NULL as NOTIFS_RECEIVED_STR`;
 
-        let query = `
-            SELECT r.DOC_NO, 
-                   MAX(r.DOC_DATE) as DOC_DATE,
-                   TO_CHAR(MAX(r.DOC_DATE), 'YYYY-MM-DD HH24:MI') as DOC_DATE_STR,
-                   MAX(d.SUBJECT) as SUBJECT,
-                   XMLAGG(XMLELEMENT(E, eg.EMP_NAME || ' | ') ORDER BY eg.EMP_NAME).EXTRACT('//text()').GETCLOBVAL() as GEHA_NAME,
-                   XMLAGG(XMLELEMENT(E, eg.SEC_N || ' | ') ORDER BY eg.EMP_NAME).EXTRACT('//text()').GETCLOBVAL() as GEHA_SEC,
-                   XMLAGG(XMLELEMENT(E, NVL(r.SEEN_FLAG, 0) || ' | ') ORDER BY eg.EMP_NAME).EXTRACT('//text()').GETCLOBVAL() as GEHA_SEEN_FLAGS,
-                   XMLAGG(XMLELEMENT(E, NVL(TO_CHAR(r.SEEN_DATE, 'YYYY-MM-DD HH24:MI'), 'N/A') || ' | ') ORDER BY eg.EMP_NAME).EXTRACT('//text()').GETCLOBVAL() as GEHA_SEEN_DATES,
-                   MAX(a.ANSERED_DESC) as ANSERED_DESC,
-                   MAX(st.SITUATION_DESC) as SITUATION_DESC,
-                   MAX(dk.DOC_DESC_A) as DOC_DESC_A,
-                   MAX(d.FILE_ATTACH) as FILE_ATTACH,
-                   MAX(d.FLAG) as FLAG,
-                   MAX(r.ANSERED) as ANSERED,
-                   MAX(d.FILE_NAME) as FILE_NAME,
-                   MAX(d.DOC_TYPE) as DOC_TYPE,
-                   MAX(d.TRANS_TYPE) as TRANS_TYPE,
-                   MAX(r.GEHA_C) as GEHA_C,
-                   MAX(r.SEEN_FLAG) as SEEN_FLAG,
-                   TO_CHAR(MAX(r.SEEN_DATE), 'YYYY-MM-DD HH24:MI') as SEEN_DATE_STR,
-                   TO_CHAR(MAX(r.SEND_DATE), 'YYYY-MM-DD HH24:MI:SS') as SEND_DATE_STR,
-                   MAX(NVL(d.MAIN_DOC, d.DOC_NO)) as NODE_ID,
-                   ${notifsSentSubquery},
-                   ${notifsReceivedSubquery}
-            FROM RECIP_GEHA_NEW r
-            LEFT JOIN DOC_DATA_NEW d ON r.DOC_NO = d.DOC_NO
-            LEFT JOIN ANSERED_TYPE a ON r.ANSERED = a.ANSERED_C
-            LEFT JOIN DOC_KIND dk ON d.DOC_TYPE = dk.DOC_KIND
-            LEFT JOIN SITUATION_TYPE st ON r.SITUATION = st.SITUATION_C
-            LEFT JOIN EMP_DOC eg ON r.GEHA_C = eg.EMP_NUM
-            WHERE r.PLACE_C = :empNum`;
-
+        let whereClause = ` WHERE r.PLACE_C = :empNum`;
         const binds = { empNum };
 
         if (!allPending) {
             if (fromDate && toDate) {
-                query += `
+                whereClause += `
                     AND TRUNC(r.DOC_DATE)
                     BETWEEN TO_DATE(:fromDate, 'YYYY-MM-DD')
                     AND TO_DATE(:toDate, 'YYYY-MM-DD')
@@ -114,7 +82,7 @@ export async function GET(req) {
         }
 
         if (search) {
-            query += `
+            whereClause += `
                 AND (
                     UPPER(d.SUBJECT) LIKE UPPER(:search)
                     OR r.DOC_NO LIKE :search
@@ -126,79 +94,133 @@ export async function GET(req) {
         }
 
         if (docCategory === "incoming") {
-            query += ` AND d.DOC_TYPE = 27`;
+            whereClause += ` AND d.DOC_TYPE = 27`;
         }
 
         if (docCategory === "internal") {
-            query += ` AND d.DOC_TYPE <> 27`;
+            whereClause += ` AND d.DOC_TYPE <> 27`;
         }
 
         if (status === "answered") {
-            query += ` AND r.ANSERED = 1`;
+            whereClause += ` AND r.ANSERED = 1`;
         }
 
         if (status === "pending") {
-            query += ` AND (r.ANSERED = 0 OR r.ANSERED IS NULL OR r.ANSERED <> 1)`;
+            whereClause += ` AND (r.ANSERED = 0 OR r.ANSERED IS NULL OR r.ANSERED <> 1)`;
         }
-
-        query += ` GROUP BY r.DOC_NO`;
 
         const startRow = (page - 1) * limit + 1;
         const endRow = page * limit;
-        const paginatedQuery = `
-            SELECT * FROM (
-                SELECT inner_q.*,
+
+        // 1. استعلام خفيف لجلب أرقام المكاتبات للصفحة الحالية + الإجمالي بدون CLOB أو XMLAGG
+        const keysQuery = `
+            SELECT DOC_NO, TOTAL_COUNT FROM (
+                SELECT inner_k.DOC_NO,
                        COUNT(*) OVER() AS TOTAL_COUNT,
-                       ROW_NUMBER() OVER (ORDER BY DOC_DATE DESC) AS RN
+                       ROW_NUMBER() OVER (ORDER BY inner_k.MAX_DOC_DATE DESC) AS RN
                 FROM (
-                    ${query}
-                ) inner_q
+                    SELECT r.DOC_NO, MAX(r.DOC_DATE) AS MAX_DOC_DATE
+                    FROM RECIP_GEHA_NEW r
+                    LEFT JOIN DOC_DATA_NEW d ON r.DOC_NO = d.DOC_NO
+                    LEFT JOIN EMP_DOC eg ON r.GEHA_C = eg.EMP_NUM
+                    ${whereClause}
+                    GROUP BY r.DOC_NO
+                ) inner_k
             )
             WHERE RN BETWEEN :startRow AND :endRow
             ORDER BY RN
         `;
 
-        const result = await connection.execute(
-            paginatedQuery,
+        const keysResult = await connection.execute(
+            keysQuery,
             { ...binds, startRow, endRow },
             { maxRows: limit }
         );
 
-        const columns = result.metaData.map(col => col.name);
         let totalCount = 0;
-
-        const rows = result.rows.map(row => {
-            const obj = {};
-            row.forEach((val, idx) => {
-                const colName = columns[idx];
-                if (colName === 'TOTAL_COUNT') {
-                    totalCount = Number(val || 0);
-                    return;
-                }
-                if (colName === 'RN') return;
-
-                let processedVal = val;
-                if (typeof val === 'string') {
-                    // إزالة تاغات XML في حال وجودها وفك ترميز الرموز الخاصة
-                    processedVal = val.replace(/<E>/g, '').replace(/<\/E>/g, '')
-                                     .replace(/&amp;/g, '&')
-                                     .replace(/&lt;/g, '<')
-                                     .replace(/&gt;/g, '>')
-                                     .replace(/&quot;/g, '"')
-                                     .replace(/&apos;/g, "'")
-                                     .replace(/ \| $/, '');
-                }
-                obj[colName] = processedVal;
-            });
-            return obj;
+        const pageDocNos = (keysResult.rows || []).map(r => {
+            totalCount = Number(r[1] || 0);
+            return r[0];
         });
 
-        if (rows.length === 0 && page > 1) {
+        if (pageDocNos.length === 0 && page > 1) {
             const countRes = await connection.execute(
-                `SELECT COUNT(*) FROM (${query})`,
+                `SELECT COUNT(DISTINCT r.DOC_NO)
+                 FROM RECIP_GEHA_NEW r
+                 LEFT JOIN DOC_DATA_NEW d ON r.DOC_NO = d.DOC_NO
+                 LEFT JOIN EMP_DOC eg ON r.GEHA_C = eg.EMP_NUM
+                 ${whereClause}`,
                 binds
             );
             totalCount = Number(countRes.rows?.[0]?.[0] || 0);
+        }
+
+        let rows = [];
+        if (pageDocNos.length > 0) {
+            const docPlaceholders = pageDocNos.map((_, idx) => `:dn${idx}`).join(',');
+            const detailBinds = { ...binds };
+            pageDocNos.forEach((dn, idx) => {
+                detailBinds[`dn${idx}`] = dn;
+            });
+
+            const detailQuery = `
+                SELECT r.DOC_NO, 
+                       MAX(r.DOC_DATE) as DOC_DATE,
+                       TO_CHAR(MAX(r.DOC_DATE), 'YYYY-MM-DD HH24:MI') as DOC_DATE_STR,
+                       MAX(d.SUBJECT) as SUBJECT,
+                       XMLAGG(XMLELEMENT(E, eg.EMP_NAME || ' | ') ORDER BY eg.EMP_NAME).EXTRACT('//text()').GETCLOBVAL() as GEHA_NAME,
+                       XMLAGG(XMLELEMENT(E, eg.SEC_N || ' | ') ORDER BY eg.EMP_NAME).EXTRACT('//text()').GETCLOBVAL() as GEHA_SEC,
+                       XMLAGG(XMLELEMENT(E, NVL(r.SEEN_FLAG, 0) || ' | ') ORDER BY eg.EMP_NAME).EXTRACT('//text()').GETCLOBVAL() as GEHA_SEEN_FLAGS,
+                       XMLAGG(XMLELEMENT(E, NVL(TO_CHAR(r.SEEN_DATE, 'YYYY-MM-DD HH24:MI'), 'N/A') || ' | ') ORDER BY eg.EMP_NAME).EXTRACT('//text()').GETCLOBVAL() as GEHA_SEEN_DATES,
+                       MAX(a.ANSERED_DESC) as ANSERED_DESC,
+                       MAX(st.SITUATION_DESC) as SITUATION_DESC,
+                       MAX(dk.DOC_DESC_A) as DOC_DESC_A,
+                       MAX(d.FILE_ATTACH) as FILE_ATTACH,
+                       MAX(d.FLAG) as FLAG,
+                       MAX(r.ANSERED) as ANSERED,
+                       MAX(d.FILE_NAME) as FILE_NAME,
+                       MAX(d.DOC_TYPE) as DOC_TYPE,
+                       MAX(d.TRANS_TYPE) as TRANS_TYPE,
+                       MAX(r.GEHA_C) as GEHA_C,
+                       MAX(r.SEEN_FLAG) as SEEN_FLAG,
+                       TO_CHAR(MAX(r.SEEN_DATE), 'YYYY-MM-DD HH24:MI') as SEEN_DATE_STR,
+                       TO_CHAR(MAX(r.SEND_DATE), 'YYYY-MM-DD HH24:MI:SS') as SEND_DATE_STR,
+                       MAX(NVL(d.MAIN_DOC, d.DOC_NO)) as NODE_ID,
+                       ${notifsSentSubquery},
+                       ${notifsReceivedSubquery}
+                FROM RECIP_GEHA_NEW r
+                LEFT JOIN DOC_DATA_NEW d ON r.DOC_NO = d.DOC_NO
+                LEFT JOIN ANSERED_TYPE a ON r.ANSERED = a.ANSERED_C
+                LEFT JOIN DOC_KIND dk ON d.DOC_TYPE = dk.DOC_KIND
+                LEFT JOIN SITUATION_TYPE st ON r.SITUATION = st.SITUATION_C
+                LEFT JOIN EMP_DOC eg ON r.GEHA_C = eg.EMP_NUM
+                ${whereClause}
+                AND r.DOC_NO IN (${docPlaceholders})
+                GROUP BY r.DOC_NO
+                ORDER BY MAX(r.DOC_DATE) DESC
+            `;
+
+            const result = await connection.execute(detailQuery, detailBinds, { maxRows: limit });
+            const columns = result.metaData.map(col => col.name);
+
+            rows = result.rows.map(row => {
+                const obj = {};
+                row.forEach((val, idx) => {
+                    let processedVal = val;
+                    if (typeof val === 'string') {
+                        // إزالة تاغات XML في حال وجودها وفك ترميز الرموز الخاصة
+                        processedVal = val.replace(/<E>/g, '').replace(/<\/E>/g, '')
+                                         .replace(/&amp;/g, '&')
+                                         .replace(/&lt;/g, '<')
+                                         .replace(/&gt;/g, '>')
+                                         .replace(/&quot;/g, '"')
+                                         .replace(/&apos;/g, "'")
+                                         .replace(/ \| $/, '');
+                    }
+                    obj[columns[idx]] = processedVal;
+                });
+                return obj;
+            });
         }
 
         // --- جلب المرفقات من الجدول الجديد لجميع المكاتبات الناتجة ---

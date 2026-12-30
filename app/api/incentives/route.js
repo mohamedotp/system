@@ -11,6 +11,8 @@ export async function GET(req) {
 
   const { searchParams } = new URL(req.url);
   const requestedEmpNum = searchParams.get("empNum") || session.empNum;
+  const rawMonth = searchParams.get("month");
+  const validMonth = rawMonth && /^\d{4}-\d{2}$/.test(rawMonth) ? rawMonth : null;
 
   // الحماية: كل موظف يرى بياناته فقط
   if (requestedEmpNum !== session.empNum) {
@@ -26,9 +28,55 @@ export async function GET(req) {
 
     let pnftRows = [];
     let queryUsed = "";
+    let availableMonths = [];
+
+    try {
+      const monthsRes = await connection.execute(
+        `SELECT DISTINCT TO_CHAR(up_date, 'YYYY-MM') AS month_key
+         FROM pnft
+         WHERE p_emp_num = :empNum
+           AND up_date IS NOT NULL
+         ORDER BY month_key DESC`,
+        { empNum: requestedEmpNum }
+      );
+      availableMonths = (monthsRes.rows || []).map((r) => r[0]).filter(Boolean);
+    } catch (monthsErr) {
+      console.warn("Incentives availableMonths query warning:", monthsErr.message);
+    }
+
+    if (validMonth) {
+      try {
+        const sqlByMonth = `
+          SELECT * FROM (
+            SELECT * FROM pnft
+            WHERE p_emp_num = :empNum
+              AND TO_CHAR(up_date, 'YYYY-MM') = :month
+            ORDER BY up_date DESC
+          ) WHERE ROWNUM = 1
+        `;
+        const resByMonth = await connection.execute(sqlByMonth, {
+          empNum: requestedEmpNum,
+          month: validMonth
+        });
+        if (resByMonth.rows && resByMonth.rows.length > 0) {
+          const cols = resByMonth.metaData.map((c) => c.name.toUpperCase());
+          pnftRows = resByMonth.rows.map((row) => {
+            const obj = {};
+            row.forEach((val, idx) => {
+              obj[cols[idx]] = val;
+            });
+            return obj;
+          });
+          queryUsed = "p_emp_num_by_month";
+        }
+      } catch (errByMonth) {
+        console.warn("Incentives query by month warning:", errByMonth.message);
+      }
+    }
 
     // المحاولة 1: استعلام مباشر برقم الموظف p_emp_num مع أحدث تاريخ لـ PNF_NUMBER = 1 من جدول pnft فقط
-    try {
+    if (!validMonth) {
+      try {
       const sqlWithEmp = `
         SELECT * FROM pnft 
         WHERE p_emp_num = :empNum 
@@ -46,12 +94,13 @@ export async function GET(req) {
         });
         queryUsed = "p_emp_num_with_max_update";
       }
-    } catch (errWithEmp) {
-      console.warn("Incentives query attempt 1 warning:", errWithEmp.message);
+      } catch (errWithEmp) {
+        console.warn("Incentives query attempt 1 warning:", errWithEmp.message);
+      }
     }
 
     // المحاولة 2: إذا لم يتم العثور على سجل بالشرط السابق، جلب أحدث سجل مسجل لهذا الموظف تحديداً
-    if (pnftRows.length === 0) {
+    if (!validMonth && pnftRows.length === 0) {
       try {
         const sqlLatestEmp = `
           SELECT * FROM (
@@ -88,6 +137,8 @@ export async function GET(req) {
           sectorName: "-",
           empDeg: "-"
         },
+        availableMonths,
+        selectedMonth: validMonth || availableMonths[0] || "",
         message: "لم يتم العثور على سجلات حوافز مسجلة لحسابك في آخر تحديث",
         data: null
       });
@@ -133,11 +184,24 @@ export async function GET(req) {
     // 5. إجمالي الاستقطاعات
     const totalDeductions = pensions + pTaxe;
 
+    let selectedMonth = validMonth || "";
+    if (!selectedMonth && rawData.UP_DATE) {
+      const d = new Date(rawData.UP_DATE);
+      if (!isNaN(d.getTime())) {
+        selectedMonth = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+      }
+    }
+    if (!selectedMonth && availableMonths.length > 0) {
+      selectedMonth = availableMonths[0];
+    }
+
     return NextResponse.json({
       success: true,
       found: true,
       employee: employeeInfo,
       queryUsed,
+      availableMonths,
+      selectedMonth,
       data: {
         gft, // قيمة الحافز
         pensions, // إجمالي المعاشات

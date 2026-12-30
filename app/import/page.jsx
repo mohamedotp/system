@@ -97,21 +97,21 @@ const getOrderedSpecialEmps = (employees = [], userEmpNum) => {
 const SPECIAL_EMP_SHORT_LABELS = {
     "1714": "ر.م.أ",
     "1712": "نائب ر.م.أ",
-    "1713": "مستشار ر.م.ا للكاميرات",
-    "1716": "مستشار ر.م.ا للتعاقدات",
-    "1761": "البحوث والمشروعات",
-    "183": "الانتاج",
-    "1757": "الجودة",
-    "1711": "المالى",
-    "888": "التجاري",
-    "153": "التسويق",
-    "1734": "الأمن",
-    "1773": "الموارد البشرية",
-    "1728": "الشئون الادارية",
-    "181": "نظم المعلومات",
-    "966": "القانونية",
-    "1503": "العلاقات العامة",
-    "987": "المكتب الفنى",
+    "1713": "مستشار الكاميرات",
+    "1716": "مستشار التعاقدات",
+    "1761": "R&D",
+    "183": "انتاج",
+    "1757": "جودة",
+    "1711": "مالى",
+    "888": "تجاري",
+    "153": "تسويق",
+    "1734": "أمن",
+    "1773": "م.ب",
+    "1728": "ش.إ",
+    "181": "IT",
+    "987": "مكتب فنى", 
+    "966": "قانونية",
+    "1503": "ع.ع",
     "260": "سكرتارية",
 };
 
@@ -1824,13 +1824,13 @@ export default function ImportPage() {
                                 {SPECIAL_TRANSFER_USERS.includes(String(user?.empNum || "")) ? (
                                     <div className="flex flex-col h-full overflow-hidden">
                                         {/* Matrix Grid Selection */}
-                                        <div className="flex-1 bg-blue-50/50 p-2">
+                                        <div className="flex-1 bg-blue-50/50 p-1">
                                             <div className="w-full overflow-x-auto">
-                                                <table className="border border-blue-300 rounded-[24px] bg-white/80 shadow-lg min-w-max border-separate" dir="rtl" style={{ borderSpacing: "6" }}>
+                                                <table className="border border-blue-300 rounded-[12px] bg-white/80 shadow-lg min-w-max border-separate" dir="rtl" style={{ borderSpacing: "6" }}>
                                                     <thead>
                                                         <tr>
                                                             {/* Empty corner cell */}
-                                                            <th className="px-2 py-1 bg-blue-100 rounded-tr-[20px] border-b-2 border-blue-400 min-w-[130px] text-xs">
+                                                            <th className="px-1 py-1 bg-blue-100 rounded-tr-[20px] border-b-2 border-blue-400 min-w-[130px] text-xs">
                                                                 <div className="flex items-center gap-2 text-blue-950">
                                                                     <Users className="w-4 h-4" />
                                                                     <span className="text-xs font-black uppercase tracking-widest">الإجراءات المطلوبة</span>
@@ -1842,7 +1842,7 @@ export default function ImportPage() {
                                                                     <th
                                                                         key={emp.EMP_NUM}
                                                                         className={`
-                                                                            px-1 py-1 border-b-2 border-blue-100 min-w-[68px] max-w-[110px] text-center transition-all bg-blue-50/70
+                                                                            px-1 py-1 border-b-2 border-blue-100 min-w-[20px] max-w-[80px] text-center transition-all bg-blue-50/70
                                                                             ${idx === arr.length - 1 ? 'rounded-tl-[20px]' : ''}
                                                                         `}
                                                                         style={{ fontSize: "15px" }}

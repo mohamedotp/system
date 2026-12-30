@@ -11,6 +11,8 @@ export async function GET(req) {
 
   const { searchParams } = new URL(req.url);
   const empNum = searchParams.get("empNum");
+  const rawMonth = searchParams.get("month");
+  const validMonth = rawMonth && /^\d{4}-\d{2}$/.test(rawMonth) ? rawMonth : null;
 
   if (empNum !== session.empNum) {
     return NextResponse.json({ success: false, error: "Forbidden: You can only view your own data" }, { status: 403 });
@@ -19,6 +21,21 @@ export async function GET(req) {
   let connection;
   try {
     connection = await getConnection();
+
+    // جلب الشهور المتاحة للموظف من جدول general
+    const monthsRes = await connection.execute(
+      `SELECT DISTINCT TO_CHAR(up_date, 'YYYY-MM') AS month_key
+       FROM general
+       WHERE emp_num = :emp_num
+         AND flag = 1
+         AND up_date IS NOT NULL
+       ORDER BY month_key DESC`,
+      { emp_num: empNum }
+    );
+    const availableMonths = (monthsRes.rows || []).map(r => r[0]).filter(Boolean);
+
+    const monthFilterSql = validMonth ? "AND TO_CHAR(g.up_date, 'YYYY-MM') = :month" : "";
+    const bindParams = validMonth ? { emp_num: empNum, month: validMonth } : { emp_num: empNum };
 
     const result = await connection.execute(
       `SELECT 
@@ -64,6 +81,7 @@ LEFT JOIN (
             ) AS rn
         FROM general g
         WHERE g.flag = 1
+        ${monthFilterSql}
     )
     WHERE rn = 1
 ) g
@@ -88,7 +106,7 @@ ORDER BY
     s.sec_n,
     d.ded_cod`
       ,
-      [empNum]
+      bindParams
     );
 
     const columns = result.metaData.map(c => c.name);
@@ -100,9 +118,22 @@ ORDER BY
       return obj;
     });
 
+    let selectedMonth = validMonth || "";
+    if (!selectedMonth && rows[0]?.UP_DATE) {
+      const d = new Date(rows[0].UP_DATE);
+      if (!isNaN(d.getTime())) {
+        selectedMonth = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+      }
+    }
+    if (!selectedMonth && availableMonths.length > 0) {
+      selectedMonth = availableMonths[0];
+    }
+
     return NextResponse.json({
       success: true,
       count: rows.length,
+      availableMonths,
+      selectedMonth,
       data: rows
     });
 

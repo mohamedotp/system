@@ -130,6 +130,8 @@ export default function EmployeeForm() {
   const [employee, setEmployee] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [availableMonths, setAvailableMonths] = useState([]);
+  const [selectedMonth, setSelectedMonth] = useState("");
   const [openIncomeModal, setOpenIncomeModal] = useState(false);
   const [openDeductionModal, setOpenDeductionModal] = useState(false);
   const router = useRouter();
@@ -156,14 +158,22 @@ export default function EmployeeForm() {
     checkAuthAndFetch();
   }, []);
 
-  const fetchEmployeeData = async (code) => {
+  const fetchEmployeeData = async (code, month = "") => {
     setLoading(true);
     setError("");
     setEmployee(null);
 
     try {
-      const res = await fetch(`/api/employee?empNum=${code}`);
+      const monthParam = month ? `&month=${encodeURIComponent(month)}` : "";
+      const res = await fetch(`/api/employee?empNum=${code}${monthParam}`);
       const json = await res.json();
+
+      if (Array.isArray(json.availableMonths)) {
+        setAvailableMonths(json.availableMonths);
+      }
+      if (json.selectedMonth) {
+        setSelectedMonth(json.selectedMonth);
+      }
 
       if (!json.success) {
         setError(json.error || "عذراً، لم يتم العثور على بياناتك");
@@ -179,6 +189,23 @@ export default function EmployeeForm() {
       setError("حدث خطأ في الاتصال بالبيانات");
     } finally {
       setLoading(false);
+    }
+  };
+
+  const formatMonthLabel = (monthKey) => {
+    if (!monthKey || !/^\d{4}-\d{2}$/.test(monthKey)) return monthKey;
+    const [year, month] = monthKey.split("-").map(Number);
+    return new Date(year, month - 1, 1).toLocaleDateString("ar-EG", {
+      month: "long",
+      year: "numeric",
+    });
+  };
+
+  const handleMonthChange = (e) => {
+    const newMonth = e.target.value;
+    setSelectedMonth(newMonth);
+    if (empNum) {
+      fetchEmployeeData(empNum, newMonth);
     }
   };
 
@@ -210,6 +237,28 @@ export default function EmployeeForm() {
                 )} */}
               </div>
             </div>
+
+            {availableMonths.length > 0 && (
+              <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 print:hidden">
+                <Calendar className="w-4 h-4 text-blue-600 shrink-0" />
+                <label htmlFor="salary-month-filter" className="text-xs font-bold text-slate-600 whitespace-nowrap">
+                  الشهر:
+                </label>
+                <select
+                  id="salary-month-filter"
+                  value={selectedMonth}
+                  onChange={handleMonthChange}
+                  disabled={loading}
+                  className="bg-transparent text-sm font-bold text-slate-800 focus:outline-none cursor-pointer"
+                >
+                  {availableMonths.map((m) => (
+                    <option key={m} value={m}>
+                      {formatMonthLabel(m)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             {/* <div className="flex items-center gap-3">
               <Button onClick={handleLogout} variant="outline" className="text-red-600 border-red-100 hover:bg-red-50 gap-2">
@@ -292,7 +341,10 @@ export default function EmployeeForm() {
                   </div>
                   <p className="text-blue-400 text-sm mt-4 flex items-center gap-1">
                     <Clock className="w-3 h-3" />
-                    استحقاق شهر {new Date().toLocaleString('ar-EG', { month: 'long' })}
+                    استحقاق شهر {(employee.UP_DATE && !isNaN(new Date(employee.UP_DATE).getTime())
+                      ? new Date(employee.UP_DATE)
+                      : new Date()
+                    ).toLocaleString('ar-EG', { month: 'long' })}
                   </p>
                 </CardContent>
                 <Separator className="bg-slate-800 " />

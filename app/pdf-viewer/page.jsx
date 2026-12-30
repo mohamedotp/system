@@ -444,19 +444,43 @@ const ACTION_DEFINITIONS = {
         badgeBg: 'bg-emerald-100 text-emerald-800 border-emerald-300',
         activeBtn: 'bg-emerald-600 text-white',
         keywords: ['تصدق', 'تُصُدّق', 'تصديق', 'يصدق', 'tasdiq']
+    },
+    '31': {
+        label: 'لم يتصدق',
+        fullLabel: 'تأشيرة لم يتصدق',
+        desc: 'ختم وتأشيرة لم يتصدق المعتمدة',
+        icon: '❌',
+        badgeBg: 'bg-rose-100 text-rose-800 border-rose-300',
+        activeBtn: 'bg-rose-600 text-white',
+        keywords: ['لم يتصدق', 'لم_يتصدق', 'لم-يتصدق']
+    },
+    '32': {
+        label: 'للمتابعة واتخاذ اللازم',
+        fullLabel: 'تأشيرة للمتابعة واتخاذ اللازم',
+        desc: 'ختم وتأشيرة للمتابعة واتخاذ اللازم المعتمدة',
+        icon: '🔄',
+        badgeBg: 'bg-sky-100 text-sky-800 border-sky-300',
+        activeBtn: 'bg-sky-600 text-white',
+        keywords: ['للمتابعة واتخاذ اللازم', 'للمتابعه واتخاذ اللازم', 'متابعة واتخاذ', 'متابعه واتخاذ']
     }
 };
 
 const getActionInfo = (actionId, fileName = '') => {
     const actStr = String(actionId || '').trim();
 
-    // 1. فحص بالرقم المباشر (مثل 1 -> اتخاذ اللازم، 2 -> للعرض، 16 -> نظر، 17 -> تصدق)
+    // 1. فحص بالرقم المباشر (مثل 1 -> اتخاذ اللازم، 2 -> للعرض، 16 -> نظر، 17 -> تصدق، 31 -> لم يتصدق، 32 -> للمتابعة واتخاذ اللازم)
     if (actStr && ACTION_DEFINITIONS[actStr]) {
         return ACTION_DEFINITIONS[actStr];
     }
 
-    // 2. فحص صريح لـ نظر وتصدق
+    // 2. فحص صريح لـ نظر وتصدق ولم يتصدق وللمتابعة واتخاذ اللازم
     const lower = (fileName || '').toLowerCase();
+    if (actStr === '31' || lower.includes('لم يتصدق') || lower.includes('لم_يتصدق') || lower.includes('لم-يتصدق')) {
+        return ACTION_DEFINITIONS['31'];
+    }
+    if (actStr === '32' || lower.includes('متابعة واتخاذ') || lower.includes('متابعه واتخاذ')) {
+        return ACTION_DEFINITIONS['32'];
+    }
     if (actStr === '16' || lower.includes('نظر') || lower.includes('nazar')) {
         return ACTION_DEFINITIONS['16'];
     }
@@ -623,6 +647,8 @@ function PDFViewerContent() {
                 const deptSigs = [];
                 let commonNazar = null;
                 let commonTasdiq = null;
+                let commonLamYatasadaq = null;
+                let commonFollowUpAction = null;
 
                 json.signatures.forEach(sig => {
                     const nameWithoutExt = sig.FILE_NAME.replace(/\.[^/.]+$/, "").trim();
@@ -654,13 +680,35 @@ function PDFViewerContent() {
                     const secondSeg = parts[1] || "";
                     const lowerName = nameWithoutExt.toLowerCase();
 
+                    // هل هذا ختم "لم يتصدق" مستقل؟ (1712.31 أو 1712_31 أو يحتوي على لم يتصدق)
+                    const isStandaloneLamYatasadaq = (firstSeg === '31' && !secondSeg) ||
+                        ((lowerName.includes('لم يتصدق') || lowerName.includes('لم_يتصدق') || lowerName.includes('لم-يتصدق')) && parts.length <= 2);
+
+                    // هل هذا ختم "للمتابعة واتخاذ اللازم" مستقل؟ (1712.32 أو 1712_32)
+                    const isStandaloneFollowUpAction = (firstSeg === '32' && !secondSeg) ||
+                        ((lowerName.includes('متابعة واتخاذ') || lowerName.includes('متابعه واتخاذ')) && parts.length <= 3);
+
                     // هل هذا ختم "نظر" مستقل؟ (1712.16 أو 1712_16 أو يحتوي على نظر)
                     const isStandaloneNazar = (firstSeg === '16' && !secondSeg) ||
                         ((lowerName.includes('نظر') || lowerName.includes('nazar')) && parts.length <= 1);
 
                     // هل هذا ختم "تصدق" مستقل؟ (1712.17 أو 1712_17 أو يحتوي على تصدق/تصديق)
-                    const isStandaloneTasdiq = (firstSeg === '17' && !secondSeg) ||
-                        ((lowerName.includes('تصدق') || lowerName.includes('تصديق') || lowerName.includes('tasdiq')) && parts.length <= 1);
+                    const isStandaloneTasdiq = !isStandaloneLamYatasadaq && ((firstSeg === '17' && !secondSeg) ||
+                        ((lowerName.includes('تصدق') || lowerName.includes('تصديق') || lowerName.includes('tasdiq')) && parts.length <= 1));
+
+                    if (isStandaloneLamYatasadaq) {
+                        sig.actionId = '31';
+                        sig.actionInfo = getActionInfo('31', nameWithoutExt);
+                        commonLamYatasadaq = sig;
+                        return;
+                    }
+
+                    if (isStandaloneFollowUpAction) {
+                        sig.actionId = '32';
+                        sig.actionInfo = getActionInfo('32', nameWithoutExt);
+                        commonFollowUpAction = sig;
+                        return;
+                    }
 
                     if (isStandaloneNazar) {
                         sig.actionId = '16';
@@ -705,7 +753,11 @@ function PDFViewerContent() {
 
                     // استخراج رقم التأشيرة
                     let actionId = secondSeg || '';
-                    if (secondSeg === '16' || lowerName.includes('نظر') || lowerName.includes('nazar')) {
+                    if (secondSeg === '31' || lowerName.includes('لم يتصدق') || lowerName.includes('لم_يتصدق') || lowerName.includes('لم-يتصدق')) {
+                        actionId = '31';
+                    } else if (secondSeg === '32' || lowerName.includes('متابعة واتخاذ') || lowerName.includes('متابعه واتخاذ')) {
+                        actionId = '32';
+                    } else if (secondSeg === '16' || lowerName.includes('نظر') || lowerName.includes('nazar')) {
                         actionId = '16';
                     } else if (secondSeg === '17' || lowerName.includes('تصدق') || lowerName.includes('تصديق') || lowerName.includes('tasdiq')) {
                         actionId = '17';
@@ -720,12 +772,18 @@ function PDFViewerContent() {
                     deptSigs.push(sig);
                 });
 
-                // نقل "نظر" و "تصدق" إلى التوقيعات الشخصية المعتمدة بالأسفل بدلاً من وضعهم داخل القطاعات
+                // نقل "نظر" و "تصدق" و "لم يتصدق" و "للمتابعة واتخاذ اللازم" إلى التوقيعات الشخصية المعتمدة بالأسفل بدلاً من وضعهم داخل القطاعات
                 if (commonNazar) {
                     general.push(commonNazar);
                 }
                 if (commonTasdiq) {
                     general.push(commonTasdiq);
+                }
+                if (commonLamYatasadaq) {
+                    general.push(commonLamYatasadaq);
+                }
+                if (commonFollowUpAction) {
+                    general.push(commonFollowUpAction);
                 }
 
                 console.log(`👤 Found ${general.length} general personal signature(s) (including common visas)`);
@@ -739,10 +797,12 @@ function PDFViewerContent() {
                     return acc;
                 }, {});
 
-                // إلغاء أي قطاعات مستقلة لـ نظر أو تصدق من قائمة الإدارات
+                // إلغاء أي قطاعات مستقلة لـ نظر أو تصدق أو لم يتصدق أو للمتابعة واتخاذ اللازم من قائمة الإدارات
                 delete grouped['16'];
                 delete grouped['17'];
                 delete grouped['18'];
+                delete grouped['31'];
+                delete grouped['32'];
                 delete grouped['nazar'];
                 delete grouped['tasdiq'];
 

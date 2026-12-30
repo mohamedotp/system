@@ -36,14 +36,24 @@ export default function IncentivesPage() {
   const [employee, setEmployee] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [availableMonths, setAvailableMonths] = useState([]);
+  const [selectedMonth, setSelectedMonth] = useState("");
   const router = useRouter();
 
-  const fetchIncentives = async () => {
+  const fetchIncentives = async (month = "") => {
     setLoading(true);
     setError("");
     try {
-      const res = await fetch("/api/incentives");
+      const monthParam = month ? `?month=${encodeURIComponent(month)}` : "";
+      const res = await fetch(`/api/incentives${monthParam}`);
       const json = await res.json();
+
+      if (Array.isArray(json.availableMonths)) {
+        setAvailableMonths(json.availableMonths);
+      }
+      if (json.selectedMonth) {
+        setSelectedMonth(json.selectedMonth);
+      }
 
       if (!res.ok || !json.success) {
         if (res.status === 401) {
@@ -68,6 +78,21 @@ export default function IncentivesPage() {
   useEffect(() => {
     fetchIncentives();
   }, []);
+
+  const formatMonthLabel = (monthKey) => {
+    if (!monthKey || !/^\d{4}-\d{2}$/.test(monthKey)) return monthKey;
+    const [year, month] = monthKey.split("-").map(Number);
+    return new Date(year, month - 1, 1).toLocaleDateString("ar-EG", {
+      month: "long",
+      year: "numeric",
+    });
+  };
+
+  const handleMonthChange = (e) => {
+    const newMonth = e.target.value;
+    setSelectedMonth(newMonth);
+    fetchIncentives(newMonth);
+  };
 
   const formatCurrency = (val) => {
     if (val === undefined || val === null) return "0.00";
@@ -118,7 +143,28 @@ export default function IncentivesPage() {
             </div>
 
             {/* Actions */}
-            <div className="flex items-center gap-2.5 self-end sm:self-auto">
+            <div className="flex items-center gap-2.5 self-end sm:self-auto flex-wrap">
+              {availableMonths.length > 0 && (
+                <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5">
+                  <Calendar className="w-4 h-4 text-amber-600 shrink-0" />
+                  <label htmlFor="incentives-month-filter" className="text-xs font-bold text-slate-600 whitespace-nowrap">
+                    الشهر:
+                  </label>
+                  <select
+                    id="incentives-month-filter"
+                    value={selectedMonth}
+                    onChange={handleMonthChange}
+                    disabled={loading}
+                    className="bg-transparent text-sm font-bold text-slate-800 focus:outline-none cursor-pointer"
+                  >
+                    {availableMonths.map((m) => (
+                      <option key={m} value={m}>
+                        {formatMonthLabel(m)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <Link href="/employee">
                 <Button
                   variant="ghost"
@@ -154,7 +200,7 @@ export default function IncentivesPage() {
               <Button
                 size="sm"
                 variant="outline"
-                onClick={fetchIncentives}
+                onClick={() => fetchIncentives(selectedMonth)}
                 className="mt-3 text-xs bg-white text-red-700 border-red-300 hover:bg-red-50 rounded-lg"
               >
                 إعادة المحاولة
